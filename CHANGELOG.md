@@ -4,6 +4,11 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+- Smartbutton programming also under `/zapi/smartfront/prgm|prgn|prgs` (the API document names both paths); the first one that answers is used.
+- Fake device: `smartbutton_base`.
+- `docs/protocol.md`: both Smartbutton programming paths.
+
 ## [0.2.1]
 
 ### Added

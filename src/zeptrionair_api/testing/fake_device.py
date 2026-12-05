@@ -97,6 +97,7 @@ class FakeZeptrionDevice:
         btfu: str | None = "0,0,1000,1000,8501,8602,4501,4602",
         smartfront_type: str = "920-3305.36.ZU",
         smartbuttons: bool = True,
+        smartbutton_base: str = "smartbt",
         sensors: dict[str, str] | None = None,
         websocket: bool = True,
         mac: str = "02:00:00:00:00:01",
@@ -116,6 +117,8 @@ class FakeZeptrionDevice:
         self.btfu = btfu
         self.smartfront_type = smartfront_type
         self.smartbuttons = smartbuttons
+        #: Path segment of the programming resources: "smartbt" (seen on hardware) or "smartfront".
+        self.smartbutton_base = smartbutton_base
         self.sensors = (
             sensors if sensors is not None else {"temp": "24.50C", "lux": "none", "hum": "none"}
         )
@@ -587,9 +590,13 @@ class FakeZeptrionDevice:
                 return self._json(self.sensors)
             case ["zapi", "smartfront", "led"] if self.btfu is not None:
                 return self._json(self.leds)
-            case ["zapi", "smartbt", "prgm"] if self.btfu is not None and self.smartbuttons:
+            case ["zapi", base, "prgm"] if (
+                base == self.smartbutton_base and self.btfu is not None and self.smartbuttons
+            ):
                 return self._json(self.programming)
-            case ["zapi", "smartbt", "prgn"] if self.btfu is not None and self.smartbuttons:
+            case ["zapi", base, "prgn"] if (
+                base == self.smartbutton_base and self.btfu is not None and self.smartbuttons
+            ):
                 return self._json({"prg": await self._wait_programming_press()})
         return self._not_found()
 
@@ -617,7 +624,9 @@ class FakeZeptrionDevice:
                     for led in self.leds:
                         if led["id"] == item.get("id") and "bg" in item:
                             led["bg"] = item["bg"]
-            case ["zapi", "smartbt", "prgm"] if self.btfu is not None and self.smartbuttons:
+            case ["zapi", base, "prgm"] if (
+                base == self.smartbutton_base and self.btfu is not None and self.smartbuttons
+            ):
                 data = json.loads(body)
                 self.programming = {"on": bool(data.get("on")), "ntm": int(data.get("ntm", 60))}
                 if self.programming["on"]:
@@ -625,7 +634,9 @@ class FakeZeptrionDevice:
                 elif self._programming_key is not None and not self._programming_key.done():
                     self._programming_key.cancel()
                 return self._json(self.programming)
-            case ["zapi", "smartbt", "prgs"] if self.btfu is not None and self.smartbuttons:
+            case ["zapi", base, "prgs"] if (
+                base == self.smartbutton_base and self.btfu is not None and self.smartbuttons
+            ):
                 size = (
                     len(request.raw_path)
                     + len(body.encode("utf-8"))
