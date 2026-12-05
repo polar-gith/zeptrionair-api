@@ -12,7 +12,12 @@ from typing import TYPE_CHECKING, Literal
 import aiohttp
 
 from . import parsing
-from .exceptions import ZeptrionConnectionError, ZeptrionError, ZeptrionParseError
+from .exceptions import (
+    ZeptrionConnectionError,
+    ZeptrionError,
+    ZeptrionParseError,
+    ZeptrionResponseError,
+)
 from .models import ChannelUpdate, ConnectionEvent, Event, KeyFunction, Transport
 
 if TYPE_CHECKING:
@@ -23,6 +28,8 @@ _LOGGER = logging.getLogger(__name__)
 BACKOFF_MIN = 1.0
 BACKOFF_MAX = 60.0
 CHNOTIFY_TIMEOUT = 45.0  # the device answers after at most 30 s
+# After a pushed change, all channels are read once more this many seconds later.
+RESYNC_AFTER_CHANGE = 1.5
 
 
 class _DisconnectedError(Exception):
@@ -42,6 +49,8 @@ class EventStream:
       jitter); otherwise the iterator ends.
     - The device sends nothing while idle, so if no frame arrives for ``liveness_interval``
       seconds, a cheap HTTP request checks that the device is still there.
+    - Shortly after a pushed change (``resync_after_change`` seconds, ``None`` to turn it off),
+      all channels are read once more and values that no frame reported are emitted.
     - Key events are decoded with ``keys`` (from :meth:`ZeptrionDevice.smartfront`); if not
       given, the Smartfront is read once when the stream starts.
     """
@@ -54,12 +63,14 @@ class EventStream:
         keys: Sequence[KeyFunction] | None = None,
         reconnect: bool = True,
         liveness_interval: float = 60.0,
+        resync_after_change: float | None = RESYNC_AFTER_CHANGE,
     ) -> None:
         self._device = device
         self._mode = transport
         self._keys = keys
         self._reconnect = reconnect
         self._liveness = liveness_interval
+        self._resync_delay = resync_after_change
         self._tracker = parsing.KeyStateTracker(keys or ())
         self._states: dict[int, int | None] = {}
 
@@ -130,6 +141,7 @@ class EventStream:
                 raise _WebSocketUnsupportedError from err
             raise _DisconnectedError("WebSocket handshake failed") from err
         except (aiohttp.ClientError, TimeoutError) as err:
+            device.use_other_host(device.host)
             raise _DisconnectedError("cannot connect WebSocket") from err
 
         try:
@@ -137,14 +149,26 @@ class EventStream:
             yield ConnectionEvent(True, "websocket")
             for update in await self._snapshot():
                 yield update
+            loop = asyncio.get_running_loop()
+            resync_at: float | None = None
             while True:
+                wait = self._liveness
+                if resync_at is not None:
+                    wait = max(0.0, min(wait, resync_at - loop.time()))
                 try:
-                    message = await ws.receive(timeout=self._liveness)
+                    message = await ws.receive(timeout=wait)
                 except TimeoutError:
-                    await self._check_alive()
+                    if resync_at is not None and loop.time() >= resync_at:
+                        resync_at = None
+                        for update in await self._resync():
+                            yield update
+                    else:
+                        await self._check_alive()
                     continue
                 if message.type == aiohttp.WSMsgType.TEXT:
                     for event in self._decode(message.data):
+                        if isinstance(event, ChannelUpdate) and self._resync_delay is not None:
+                            resync_at = loop.time() + self._resync_delay
                         yield event
                 elif message.type in (
                     aiohttp.WSMsgType.CLOSE,
@@ -159,8 +183,35 @@ class EventStream:
     async def _check_alive(self) -> None:
         try:
             await self._device.rssi()
+        except ZeptrionResponseError as err:
+            # Some zApps (firmware from 2018) answer /zrap/rssi with HTTP 500 while working
+            # normally; an answer at all shows the device is there.
+            if err.status != 500:
+                raise _DisconnectedError("device stopped answering") from err
+        except ZeptrionParseError:
+            return
         except ZeptrionError as err:
             raise _DisconnectedError("device stopped answering") from err
+
+    async def _resync(self) -> list[ChannelUpdate]:
+        """Read all channels again after a change; report values no frame reported.
+
+        Some zApps (3340-4-B) now and then leave out the ``eid1`` frame of a change.
+        """
+        try:
+            states = await self._device.states()
+        except ZeptrionError as err:
+            _LOGGER.debug("%s: resync after change failed: %s", self._device.host, err)
+            return []
+        updates = []
+        for channel, value in sorted(states.items()):
+            if value is not None and self._states.get(channel) != value:
+                _LOGGER.debug(
+                    "%s: ch%s is %s, but no frame reported it", self._device.host, channel, value
+                )
+                self._states[channel] = value
+                updates.append(ChannelUpdate(channel, value))
+        return updates
 
     def _decode(self, frame: str) -> list[Event]:
         try:
@@ -180,6 +231,7 @@ class EventStream:
             events.append(ChannelUpdate(channel, value))
         eid2 = data.get("eid2")
         if isinstance(eid2, dict) and isinstance(eid2.get("bta"), str):
+            _LOGGER.debug("%s: key frame %s", self._device.host, eid2["bta"])
             events.extend(self._tracker.update(eid2["bta"]))
         return events
 

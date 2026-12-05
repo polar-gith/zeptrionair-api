@@ -4,6 +4,18 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+- `ZeptrionDevice(fallback_hosts=...)`: further addresses of the same device, e.g. its IP address first and its mDNS name second. If the address in use cannot be connected to, a request goes to the next one right away (nothing was sent, so this is safe for every command); the WebSocket switches on its next attempt. `host`, `hosts`, `use_other_host()` and `drop_host()` (stop using an address that now reaches another device).
+- Event stream: all channels are read once more shortly after a pushed change (`resync_after_change`, default 1.5 s, `None` to turn off), and values that no frame reported are emitted.
+- `const.REPEATABLE_COMMANDS`; a command in it is sent once more if the connection dropped before any answer.
+- Debug log of every key frame (`eid2`).
+- Fake device: `drop_next`, `skip_change_frames`, `request_headers`.
+
+### Changed
+- Every request asks for `Connection: close`: the zApp drops idle connections without notice, and a command over such a connection was lost.
+- The liveness check counts an HTTP 500 from `/zrap/rssi` as alive (some zApps answer 500 there while working normally).
+- `docs/protocol.md`: idle connections, repeatable commands, scene recall while moving, missing `eid1`/`eid2`, double presses, key reports while programming.
+
 ## [0.2.1]
 
 ### Added

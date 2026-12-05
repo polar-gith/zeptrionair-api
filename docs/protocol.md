@@ -29,6 +29,7 @@ The WebSocket endpoint and its message format are **not documented by Feller** a
 - **Reads:** `GET`, response `text/xml`. [OBS] The whole document is on a single line, with an XML declaration of `encoding="US-ASCII"` or `"UTF-8"`. [PDF] Special characters are escaped as XML entities (`&amp;`, `&lt;`, …).
 - **Writes:** `POST` with an `application/x-www-form-urlencoded` body, percent-encoded UTF-8 (`name=K%C3%BCche`). [PDF] Success is **HTTP 302**; clients must not follow the redirect.
 - **Errors:** [PDF] HTTP status ≥ 400. [OBS] An unknown path returns 404 with a small HTML page.
+- [OBS] The device closes idle keep-alive connections without notice; a command sent over such a connection is lost (the client sees the server disconnect, the command never runs). Ask for `Connection: close` on every request so that no idle connection is reused.
 - [OBS] Responses take about 30–330 ms. The device is a small embedded server, so keep concurrent requests low (≤ 2 per device recommended).
 - [PDF] The examples in the PDF contain malformed XML (`</hnotify>`, `<chdes>` used as a closing tag). [OBS] Real responses were well-formed, but parsers should still be lenient.
 
@@ -108,8 +109,10 @@ Several channels in one request: `POST /zrap/chctrl` with `cmd1=on&cmd2=off`.
 | `dim_up_<t>`, `dim_down_<t>`, `dim_<t>` | dim for *t* ms, then stop (t = 100–32000) |
 | `move_open_<t>`, `move_close_<t>` | move for *t* ms, then stop (t = 100–32000) |
 
+[OBS] A `recall_sN` sent while the cover is still moving is ignored. `toggle`, the timed commands and `dim_*` act again if sent twice; `on`, `off`, `open`, `close`, `stop` and the scene commands do no harm when they arrive twice, so only these may be resent after a dropped connection.
+
 ### 4.6 `GET /zrap/rssi`: Wi-Fi signal
-`<rssi><dbm>-64</dbm></rssi>`. [PDF] Below −75 dBm the connection is unreliable. [OBS] Once, on a 3340-4-B at −60 dBm, a request returned 500 with an empty body during a burst of sequential requests; the next one returned 200. Treat a single failure as transient.
+`<rssi><dbm>-64</dbm></rssi>`. [PDF] Below −75 dBm the connection is unreliable. [OBS] Once, on a 3340-4-B at −60 dBm, a request returned 500 with an empty body during a burst of sequential requests; the next one returned 200. Treat a single failure as transient. [OBS] Some 3340-2-B with firmware from 2018 answer `/zrap/rssi` with 500 for long stretches while everything else works; an answer at all shows the device is there.
 
 ### 4.7 `GET /zrap/net/mac`: MAC address
 `<mac>02:00:00:00:00:01</mac>`
@@ -172,6 +175,7 @@ Programming sequence [PDF]: `POST prgm` `{"on":true,"ntm":<s>}` (the Smartbutton
 - Lights: 0 / 100. Dimmers [OBS]: 100 at any lit level (see 4.3); no frames while a dimmer is being dimmed.
 - **Covers: 100 = motor started, 0 = motor stopped.** This happens when a command arrives, when a wall key is pressed, and when the motor stops by itself at its end position.
 - The direction is **not** included. It has to come from the command sent or from the key that was pressed (section 6).
+- [OBS] On the 3340-4-B a change now and then arrives without its `eid1` frame. Reading `chscan` once shortly after the last pushed change (about 1.5 s) finds it.
 
 ### 5.2 `eid2`: key state
 ```json
@@ -181,6 +185,9 @@ Programming sequence [PDF]: `POST prgm` `{"on":true,"ntm":<s>}` (the Smartbutton
 - When the key is released, a frame with all dots follows.
 - [OBS] Exactly one frame on press and one on release, also for a long press: a Smartbutton held for 3.5 s sent nothing in between. The hold time is the gap between the two frames.
 - Position *i* (0-based) is key *i+1*. The meaning of position 9 is unknown.
+- [OBS] Now and then a press arrives without its `eid2` frames, more often for the first press after a longer pause, although the key did act (its `eid1` arrives).
+- [OBS] A second press that follows the first very quickly is not reported at all; the presses of a double press that are reported lie up to about 0.9 s apart (release to next press).
+- [OBS] While Smartbutton programming is on (`prgm`), the pressed Smartbutton is still reported by `eid2`, so a client learns which key it programmed.
 
 ### 5.3 Typical sequence for a wall press
 ```

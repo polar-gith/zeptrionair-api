@@ -215,3 +215,32 @@ async def test_recorded_frames_are_decoded() -> None:
     assert stream._decode('{"eid1": {"ch": "x", "val": 1}}') == []
     assert stream._decode('{"eid1": {"ch": 1, "val": -1}}') == [ChannelUpdate(1, None)]
     assert stream._decode('{"other": 1}') == []
+
+
+async def test_resync_reports_change_without_frame(
+    client: ZeptrionDevice, fake: FakeZeptrionDevice
+) -> None:
+    stream = client.events(resync_after_change=0.05)
+    try:
+        await take(stream, 3)
+        await fake.set_value(1, 100)
+        assert await next_matching(stream, ChannelUpdate) == ChannelUpdate(1, 100)
+        fake.skip_change_frames = 1
+        await fake.set_value(2, 100)  # no frame; found by the resync after the last change
+        assert await next_matching(stream, ChannelUpdate) == ChannelUpdate(2, 100)
+    finally:
+        await stream.aclose()  # type: ignore[attr-defined]
+
+
+async def test_liveness_check_accepts_rssi_http_500(
+    client: ZeptrionDevice, fake: FakeZeptrionDevice
+) -> None:
+    stream = client.events(liveness_interval=0.05, reconnect=False)
+    try:
+        await take(stream, 3)
+        fake.fail_next = [500] * 9  # rssi read and its retries
+        await asyncio.sleep(0.4)
+        await fake.set_value(1, 100)
+        assert await next_matching(stream, ChannelUpdate) == ChannelUpdate(1, 100)
+    finally:
+        await stream.aclose()  # type: ignore[attr-defined]
