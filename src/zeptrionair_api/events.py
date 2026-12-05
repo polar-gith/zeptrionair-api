@@ -12,7 +12,12 @@ from typing import TYPE_CHECKING, Literal
 import aiohttp
 
 from . import parsing
-from .exceptions import ZeptrionConnectionError, ZeptrionError, ZeptrionParseError
+from .exceptions import (
+    ZeptrionConnectionError,
+    ZeptrionError,
+    ZeptrionParseError,
+    ZeptrionResponseError,
+)
 from .models import ChannelUpdate, ConnectionEvent, Event, KeyFunction, Transport
 
 if TYPE_CHECKING:
@@ -41,7 +46,8 @@ class EventStream:
       ``reconnect=True`` (default), it reconnects with exponential backoff (1 s to 60 s, with
       jitter); otherwise the iterator ends.
     - The device sends nothing while idle, so if no frame arrives for ``liveness_interval``
-      seconds, a cheap HTTP request checks that the device is still there.
+      seconds, a cheap HTTP request checks that the device is still there. Any answer counts,
+      also HTTP 500 (some zApps answer ``/zrap/rssi`` with 500 while working normally).
     - Key events are decoded with ``keys`` (from :meth:`ZeptrionDevice.smartfront`); if not
       given, the Smartfront is read once when the stream starts.
     """
@@ -159,6 +165,13 @@ class EventStream:
     async def _check_alive(self) -> None:
         try:
             await self._device.rssi()
+        except ZeptrionResponseError as err:
+            # Some zApps (firmware from 2018) answer /zrap/rssi with HTTP 500 while working
+            # normally; an answer at all shows the device is there.
+            if err.status != 500:
+                raise _DisconnectedError("device stopped answering") from err
+        except ZeptrionParseError:
+            return
         except ZeptrionError as err:
             raise _DisconnectedError("device stopped answering") from err
 

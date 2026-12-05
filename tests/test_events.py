@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import socket
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 
 import pytest
 from conftest import ws_frames
@@ -17,6 +17,7 @@ from zeptrionair_api import (
     KeyEvent,
     ZeptrionConnectionError,
     ZeptrionDevice,
+    ZeptrionParseError,
 )
 from zeptrionair_api.events import EventStream
 from zeptrionair_api.parsing import parse_btfu
@@ -215,3 +216,62 @@ async def test_recorded_frames_are_decoded() -> None:
     assert stream._decode('{"eid1": {"ch": "x", "val": 1}}') == []
     assert stream._decode('{"eid1": {"ch": 1, "val": -1}}') == [ChannelUpdate(1, None)]
     assert stream._decode('{"other": 1}') == []
+
+
+async def test_liveness_check_accepts_rssi_http_500(
+    client: ZeptrionDevice, fake: FakeZeptrionDevice
+) -> None:
+    stream = client.events(liveness_interval=0.05, reconnect=False, keys=())
+    try:
+        await take(stream, 3)
+        fake.fail_next = [500] * 3  # one liveness check: the rssi read and its two retries
+        update = asyncio.create_task(next_matching(stream, ChannelUpdate, timeout=10))
+        await asyncio.wait_for(_until(lambda: not fake.fail_next), 5)
+        await asyncio.sleep(0.1)  # more liveness checks, now answered with 200
+        await fake.set_value(1, 100)
+        assert await update == ChannelUpdate(1, 100)
+        assert [r[1] for r in fake.requests].count("/zrap/rssi") > 3
+    finally:
+        await stream.aclose()  # type: ignore[attr-defined]
+
+
+async def test_liveness_check_accepts_unreadable_rssi(
+    client: ZeptrionDevice, fake: FakeZeptrionDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checks = 0
+
+    async def unreadable_rssi() -> int:
+        nonlocal checks
+        checks += 1
+        raise ZeptrionParseError("no <dbm> in answer")
+
+    monkeypatch.setattr(client, "rssi", unreadable_rssi)
+    stream = client.events(liveness_interval=0.05, reconnect=False, keys=())
+    try:
+        await take(stream, 3)
+        update = asyncio.create_task(next_matching(stream, ChannelUpdate))
+        await asyncio.sleep(0.2)  # several liveness checks
+        assert checks >= 2
+        await fake.set_value(1, 100)
+        assert await update == ChannelUpdate(1, 100)
+    finally:
+        await stream.aclose()  # type: ignore[attr-defined]
+
+
+async def test_liveness_check_fails_on_other_errors(
+    client: ZeptrionDevice, fake: FakeZeptrionDevice
+) -> None:
+    stream = client.events(liveness_interval=0.05, reconnect=False, keys=())
+    await take(stream, 3)
+    fake.fail_next = [404]
+    lost = await next_matching(stream, ConnectionEvent)
+    assert isinstance(lost, ConnectionEvent)
+    assert not lost.connected
+    assert "404" in (lost.error or "")
+    with contextlib.suppress(StopAsyncIteration):
+        await asyncio.wait_for(stream.__anext__(), 1)
+
+
+async def _until(condition: Callable[[], bool]) -> None:
+    while not condition():
+        await asyncio.sleep(0.01)

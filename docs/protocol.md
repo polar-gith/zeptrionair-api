@@ -109,7 +109,7 @@ Several channels in one request: `POST /zrap/chctrl` with `cmd1=on&cmd2=off`.
 | `move_open_<t>`, `move_close_<t>` | move for *t* ms, then stop (t = 100–32000) |
 
 ### 4.6 `GET /zrap/rssi`: Wi-Fi signal
-`<rssi><dbm>-64</dbm></rssi>`. [PDF] Below −75 dBm the connection is unreliable. [OBS] Once, on a 3340-4-B at −60 dBm, a request returned 500 with an empty body during a burst of sequential requests; the next one returned 200. Treat a single failure as transient.
+`<rssi><dbm>-64</dbm></rssi>`. [PDF] Below −75 dBm the connection is unreliable. [OBS] Once, on a 3340-4-B at −60 dBm, a request returned 500 with an empty body during a burst of sequential requests; the next one returned 200. Treat a single failure as transient. [OBS] Some 3340-2-B with firmware from 2018 answer `/zrap/rssi` with 500 for long stretches while everything else works; an answer at all shows the device is there.
 
 ### 4.7 `GET /zrap/net/mac`: MAC address
 `<mac>02:00:00:00:00:01</mac>`

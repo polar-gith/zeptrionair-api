@@ -4,6 +4,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Changed
+- The event stream's liveness check counts an HTTP 500 (and an unreadable answer) from `/zrap/rssi` as alive: some zApps answer 500 there for long stretches while working normally, and the stream was dropped and reconnected every time.
+- `docs/protocol.md`: `/zrap/rssi` answering 500 on some older zApps.
+
 ## [0.2.1]
 
 ### Added
