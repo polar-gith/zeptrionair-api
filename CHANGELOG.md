@@ -4,6 +4,14 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+- `const.REPEATABLE_COMMANDS`: commands that do no harm when they arrive twice. `send()` sends such a command once more if the device closed the connection before any answer; timed commands, `toggle` and dimming are never repeated.
+- `ZeptrionDevice.request(resend_if_dropped=...)`.
+- Fake device: `drop_next`, closes the connection of the next requests without answering.
+
+### Changed
+- `docs/protocol.md`: which commands may be resent after a dropped connection.
+
 ## [0.2.1]
 
 ### Added

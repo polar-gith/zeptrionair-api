@@ -108,6 +108,8 @@ Several channels in one request: `POST /zrap/chctrl` with `cmd1=on&cmd2=off`.
 | `dim_up_<t>`, `dim_down_<t>`, `dim_<t>` | dim for *t* ms, then stop (t = 100–32000) |
 | `move_open_<t>`, `move_close_<t>` | move for *t* ms, then stop (t = 100–32000) |
 
+[OBS] If the device closes the connection before it answers a command, the client cannot tell whether the command ran. `toggle`, the timed commands and `dim_*` act again if sent twice; `on`, `off`, `open`, `close`, `stop`, `recall_sN` and `store_sN` do no harm when they arrive twice, so only these may be resent after a dropped connection.
+
 ### 4.6 `GET /zrap/rssi`: Wi-Fi signal
 `<rssi><dbm>-64</dbm></rssi>`. [PDF] Below −75 dBm the connection is unreliable. [OBS] Once, on a 3340-4-B at −60 dBm, a request returned 500 with an empty body during a burst of sequential requests; the next one returned 200. Treat a single failure as transient.
 

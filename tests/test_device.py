@@ -17,6 +17,7 @@ from zeptrionair_api import (
     ZeptrionResponseError,
     ZeptrionTimeoutError,
 )
+from zeptrionair_api.const import REPEATABLE_COMMANDS
 from zeptrionair_api.testing import FakeChannel, FakeZeptrionDevice
 
 
@@ -295,3 +296,64 @@ async def test_session_handling(fake: FakeZeptrionDevice) -> None:
 
     with pytest.raises(ValueError, match="host"):
         ZeptrionDevice("  ")
+
+
+# ------------------------------------------------------------- resending
+
+
+def test_repeatable_commands() -> None:
+    for command in ("on", "off", "open", "close", "stop", "recall_s1", "store_s4"):
+        assert command in REPEATABLE_COMMANDS
+    for command in ("toggle", "dim_up", "dim_down", "move_open", "move_close_500", "dim_300"):
+        assert command not in REPEATABLE_COMMANDS
+    assert "delete_s1" not in REPEATABLE_COMMANDS
+
+
+async def test_repeatable_command_resent_after_dropped_connection(
+    client: ZeptrionDevice, fake: FakeZeptrionDevice
+) -> None:
+    fake.drop_next = 1
+    await client.turn_on(1)
+    posts = [r for r in fake.requests if r[0] == "POST"]
+    assert posts == [("POST", "/zrap/chctrl/ch1", "cmd=on")] * 2
+    await wait_for(lambda: fake.channel(1).value == 100)
+
+
+async def test_repeatable_command_resent_only_once(
+    client: ZeptrionDevice, fake: FakeZeptrionDevice
+) -> None:
+    fake.drop_next = 2
+    with pytest.raises(ZeptrionConnectionError):
+        await client.turn_on(1)
+    assert len([r for r in fake.requests if r[0] == "POST"]) == 2
+    assert fake.channel(1).value == 0
+
+
+async def test_non_repeatable_commands_not_resent_after_dropped_connection(
+    client: ZeptrionDevice, fake: FakeZeptrionDevice
+) -> None:
+    fake.drop_next = 1
+    with pytest.raises(ZeptrionConnectionError):
+        await client.dim_up(1, 500)
+    fake.drop_next = 1
+    with pytest.raises(ZeptrionConnectionError):
+        await client.toggle(1)
+    assert len([r for r in fake.requests if r[0] == "POST"]) == 2
+    assert fake.channel(1).value == 0
+
+
+async def test_repeatable_command_not_resent_after_error_answer(
+    client: ZeptrionDevice, fake: FakeZeptrionDevice
+) -> None:
+    fake.fail_next = [500]
+    with pytest.raises(ZeptrionResponseError):
+        await client.turn_on(1)
+    assert len([r for r in fake.requests if r[0] == "POST"]) == 1
+
+
+async def test_get_retried_after_dropped_connection(
+    client: ZeptrionDevice, fake: FakeZeptrionDevice
+) -> None:
+    fake.drop_next = 1
+    assert await client.rssi() == -60
+    assert [r[1] for r in fake.requests] == ["/zrap/rssi"] * 2

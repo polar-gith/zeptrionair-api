@@ -145,6 +145,7 @@ class FakeZeptrionDevice:
         self.delay: float = 0.0
         self.malformed_xml: bool = False
         self.offline: bool = False
+        self.drop_next: int = 0  # close the connection of the next requests without answering
 
         self._clients: set[web.WebSocketResponse] = set()
         self._tasks: dict[int, asyncio.Task[None]] = {}
@@ -531,6 +532,11 @@ class FakeZeptrionDevice:
         path = "/" + request.match_info["path"]
         body = await request.text() if request.can_read_body else ""
         self.requests.append((request.method, path, body))
+        if self.drop_next and path != "/zrap/ws":
+            self.drop_next -= 1
+            if request.transport is not None:
+                request.transport.close()
+            return web.Response()
         if self.offline:
             raise web.HTTPServiceUnavailable
         if self.delay:

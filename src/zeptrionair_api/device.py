@@ -17,6 +17,7 @@ from .const import (
     CHANNEL_FIELD_LIMITS,
     DEFAULT_MAX_CONCURRENT_REQUESTS,
     DEFAULT_REQUEST_TIMEOUT,
+    REPEATABLE_COMMANDS,
     Command,
     TimedAction,
     scene_command,
@@ -126,15 +127,21 @@ class ZeptrionDevice:
         raw_json: str | None = None,
         timeout: float | None = None,
         limit_concurrency: bool = True,
+        resend_if_dropped: bool = False,
     ) -> str:
         """Send a request and return the response body.
 
-        GET requests are retried on connection errors and 5xx responses. POST requests are never
-        retried, because commands such as ``toggle`` are not idempotent. A 302 answer to a POST
+        GET requests are retried on connection errors and 5xx responses. POST requests are not
+        retried, because commands such as ``toggle`` are not idempotent. With
+        ``resend_if_dropped`` (for commands that do no harm twice, see
+        :data:`~zeptrionair_api.const.REPEATABLE_COMMANDS`), a POST is sent once more if the
+        device closed the connection before any answer. A 302 answer to a POST
         is the device's normal success response. ``raw_json`` sends a prepared JSON string with
         minimal headers (the zApp limits some requests to 730 bytes including the header).
         """
         attempts = 1 + (_GET_RETRIES if method == "GET" else 0)
+        if method == "POST" and resend_if_dropped:
+            attempts = 2
         for attempt in range(attempts):
             try:
                 if limit_concurrency:
@@ -144,9 +151,12 @@ class ZeptrionDevice:
                         )
                 return await self._request_once(method, path, data, json_body, raw_json, timeout)
             except (ZeptrionConnectionError, ZeptrionResponseError) as err:
-                retryable = isinstance(err, ZeptrionConnectionError) or (
-                    isinstance(err, ZeptrionResponseError) and err.status >= 500
-                )
+                if isinstance(err, ZeptrionResponseError):
+                    retryable = method == "GET" and err.status >= 500
+                elif isinstance(err, _DroppedError):
+                    retryable = method == "GET" or resend_if_dropped
+                else:
+                    retryable = method == "GET"
                 if not retryable or attempt == attempts - 1:
                     raise
                 _LOGGER.debug("%s %s failed (%s), retrying", method, path, err)
@@ -185,6 +195,8 @@ class ZeptrionDevice:
                 status = response.status
         except TimeoutError as err:
             raise ZeptrionTimeoutError(f"timeout talking to {self._host} ({path})") from err
+        except aiohttp.ServerDisconnectedError as err:
+            raise _DroppedError(f"{self._host} closed the connection ({path})") from err
         except aiohttp.ClientError as err:
             raise ZeptrionConnectionError(f"cannot reach {self._host}: {err}") from err
 
@@ -290,7 +302,12 @@ class ZeptrionDevice:
         """Send one command to one channel (``POST /zrap/chctrl/chN``)."""
         self._check_channel(channel)
         cmd = validate_command(str(command))
-        await self.request("POST", f"/zrap/chctrl/ch{channel}", data={"cmd": cmd})
+        await self.request(
+            "POST",
+            f"/zrap/chctrl/ch{channel}",
+            data={"cmd": cmd},
+            resend_if_dropped=cmd in REPEATABLE_COMMANDS,
+        )
 
     async def send_many(self, commands: Mapping[int, Command | str]) -> None:
         """Send commands to several channels in one request (``POST /zrap/chctrl``)."""
@@ -438,3 +455,7 @@ class ZeptrionDevice:
 
 
 __all__ = ["ZeptrionDevice", "ZeptrionError"]
+
+
+class _DroppedError(ZeptrionConnectionError):
+    """Internal: the device closed the connection before answering."""
