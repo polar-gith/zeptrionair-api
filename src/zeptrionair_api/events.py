@@ -38,8 +38,8 @@ class EventStream:
       emitted, followed by a :class:`ChannelUpdate` for every channel (fresh ``chscan``), so
       consumers can resynchronise.
     - When the connection is lost, ``ConnectionEvent(connected=False)`` is emitted. With
-      ``reconnect=True`` (default), it reconnects with exponential backoff (1 s to 60 s, with
-      jitter); otherwise the iterator ends.
+      ``reconnect=True`` (default), it reconnects with exponential backoff (``backoff_min`` to
+      ``backoff_max`` seconds, by default 1 s to 60 s, with jitter); otherwise the iterator ends.
     - The device sends nothing while idle, so if no frame arrives for ``liveness_interval``
       seconds, a cheap HTTP request checks that the device is still there.
     - Key events are decoded with ``keys`` (from :meth:`ZeptrionDevice.smartfront`); if not
@@ -54,12 +54,20 @@ class EventStream:
         keys: Sequence[KeyFunction] | None = None,
         reconnect: bool = True,
         liveness_interval: float = 60.0,
+        backoff_min: float | None = None,
+        backoff_max: float | None = None,
     ) -> None:
+        if backoff_min is not None and backoff_min <= 0:
+            raise ValueError("backoff_min must be greater than 0")
+        if backoff_min is not None and backoff_max is not None and backoff_max < backoff_min:
+            raise ValueError("backoff_max must not be smaller than backoff_min")
         self._device = device
         self._mode = transport
         self._keys = keys
         self._reconnect = reconnect
         self._liveness = liveness_interval
+        self._backoff_min = backoff_min
+        self._backoff_max = backoff_max
         self._tracker = parsing.KeyStateTracker(keys or ())
         self._states: dict[int, int | None] = {}
 
@@ -67,7 +75,10 @@ class EventStream:
         return self._run()
 
     async def _run(self) -> AsyncGenerator[Event]:
-        backoff = BACKOFF_MIN
+        backoff_min = BACKOFF_MIN if self._backoff_min is None else self._backoff_min
+        backoff_max = BACKOFF_MAX if self._backoff_max is None else self._backoff_max
+        backoff_max = max(backoff_min, backoff_max)
+        backoff = backoff_min
         use_websocket = self._mode != "chnotify"
         keys_loaded = self._keys is not None
         while True:
@@ -81,7 +92,7 @@ class EventStream:
                     async for event in stream:
                         if isinstance(event, ConnectionEvent):
                             connected = True
-                            backoff = BACKOFF_MIN
+                            backoff = backoff_min
                         yield event
             except _WebSocketUnsupportedError:
                 if self._mode == "websocket":
@@ -100,7 +111,7 @@ class EventStream:
             if not self._reconnect:
                 return
             await asyncio.sleep(backoff * random.uniform(0.8, 1.2))
-            backoff = min(BACKOFF_MAX, backoff * 2)
+            backoff = min(backoff_max, backoff * 2)
 
     async def _load_keys(self) -> bool:
         try:
@@ -180,6 +191,7 @@ class EventStream:
             events.append(ChannelUpdate(channel, value))
         eid2 = data.get("eid2")
         if isinstance(eid2, dict) and isinstance(eid2.get("bta"), str):
+            _LOGGER.debug("%s: key frame %s", self._device.host, eid2["bta"])
             events.extend(self._tracker.update(eid2["bta"]))
         return events
 

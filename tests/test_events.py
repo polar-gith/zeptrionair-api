@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import socket
 from collections.abc import AsyncIterator
 
@@ -17,6 +18,7 @@ from zeptrionair_api import (
     KeyEvent,
     ZeptrionConnectionError,
     ZeptrionDevice,
+    events,
 )
 from zeptrionair_api.events import EventStream
 from zeptrionair_api.parsing import parse_btfu
@@ -215,3 +217,51 @@ async def test_recorded_frames_are_decoded() -> None:
     assert stream._decode('{"eid1": {"ch": "x", "val": 1}}') == []
     assert stream._decode('{"eid1": {"ch": 1, "val": -1}}') == [ChannelUpdate(1, None)]
     assert stream._decode('{"other": 1}') == []
+
+
+def test_backoff_options_are_checked(client: ZeptrionDevice) -> None:
+    with pytest.raises(ValueError, match="backoff_min"):
+        EventStream(client, backoff_min=0)
+    with pytest.raises(ValueError, match="backoff_max"):
+        EventStream(client, backoff_min=2, backoff_max=1)
+    EventStream(client, backoff_min=2)
+    EventStream(client, backoff_max=1)
+
+
+async def test_backoff_options(
+    client: ZeptrionDevice, fake: FakeZeptrionDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # With the defaults, the stream would wait 30 s and more before reconnecting.
+    monkeypatch.setattr(events, "BACKOFF_MIN", 30.0)
+    monkeypatch.setattr(events, "BACKOFF_MAX", 60.0)
+    stream = client.events(keys=(), backoff_min=0.01, backoff_max=0.02)
+    try:
+        await take(stream, 3)
+        fake.offline = True
+        await fake.drop_websockets()
+        lost = await next_matching(stream, ConnectionEvent)
+        assert not lost.connected  # type: ignore[union-attr]
+        back = asyncio.create_task(next_matching(stream, ConnectionEvent, timeout=5))
+        await asyncio.sleep(0.6)
+        # Capped at 0.02 s: many attempts; doubling from 0.01 s would make about 6.
+        assert [r[1] for r in fake.requests].count("/zrap/ws") >= 10
+        fake.offline = False
+        assert await back == ConnectionEvent(True, "websocket")
+    finally:
+        await stream.aclose()  # type: ignore[attr-defined]
+
+
+async def test_key_frames_are_logged(
+    client: ZeptrionDevice, fake: FakeZeptrionDevice, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="zeptrionair_api.events")
+    stream = client.events()
+    try:
+        await take(stream, 3)
+        await fake.press_key(6)
+        await next_matching(stream, KeyEvent)
+        await next_matching(stream, KeyEvent)
+        frames = [r.getMessage() for r in caplog.records if "key frame" in r.getMessage()]
+        assert frames == [f"{fake.host}: key frame .....P...", f"{fake.host}: key frame ........."]
+    finally:
+        await stream.aclose()  # type: ignore[attr-defined]

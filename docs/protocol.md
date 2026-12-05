@@ -181,6 +181,9 @@ Programming sequence [PDF]: `POST prgm` `{"on":true,"ntm":<s>}` (the Smartbutton
 - When the key is released, a frame with all dots follows.
 - [OBS] Exactly one frame on press and one on release, also for a long press: a Smartbutton held for 3.5 s sent nothing in between. The hold time is the gap between the two frames.
 - Position *i* (0-based) is key *i+1*. The meaning of position 9 is unknown.
+- [OBS] Now and then a press arrives without its `eid2` frames, more often for the first press after a longer pause, although the key did act (its `eid1` arrives).
+- [OBS] A second press that follows the first very quickly is not reported at all; the presses of a double press that are reported lie up to about 0.9 s apart (release to next press).
+- [OBS] While Smartbutton programming is on (`prgm`), the pressed Smartbutton is still reported by `eid2`, so a client learns which key it programmed.
 
 ### 5.3 Typical sequence for a wall press
 ```
@@ -200,6 +203,7 @@ Measured on one shade (3340-2-B, 01.08.28), 2026-11-20:
 - **Scenes** store the end stop the blind came from plus the net motor time from there. A recall:
   - **from that end stop:** one run for the net time (stored after 8.0 s down from the top → a recall from the top ran 8.0 s down). The motor started about 0.7 s after the command;
   - **from anywhere else:** a running motor is stopped first (`val` 0). Then it runs to the stored end stop (`val` 100 … `val` 0), and **about 0.5 s later** runs back for the net time (`val` 100 … `val` 0). That's two separate runs.
+- **A `recall_sN` sent while the cover is still moving is ignored.**
 
 ## 6. Key functions (`btfu`) [HEUR]
 

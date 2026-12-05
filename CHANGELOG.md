@@ -4,6 +4,13 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+- Event stream: `backoff_min`, `backoff_max` set the reconnect delays (default 1 s to 60 s).
+- Debug log of every key frame (`eid2`), to trace key presses on the device.
+
+### Changed
+- `docs/protocol.md`: missing `eid2` frames, double presses, key reports while programming a Smartbutton, scene recall while a cover moves.
+
 ## [0.2.1]
 
 ### Added
