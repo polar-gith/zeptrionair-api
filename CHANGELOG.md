@@ -4,6 +4,14 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+- Event stream: on the WebSocket, all channels are read once more shortly after the last pushed change (`resync_after_change`, default 1.5 s, `None` to turn off), and values that no frame reported are emitted.
+- `ChannelUpdate.pushed`: `False` for values read with `chscan` (after connecting, resync), not part of comparisons.
+- Fake device: `skip_change_frames`, leaves out the `eid1` frame of the next changes.
+
+### Changed
+- `docs/protocol.md`: the 3340-4-B now and then leaves out the `eid1` frame of a change.
+
 ## [0.2.1]
 
 ### Added

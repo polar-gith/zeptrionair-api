@@ -58,6 +58,7 @@ asyncio.run(main())
 
 Notes:
 - For covers, a channel value of **100 means the motor is running and 0 means it stopped**. The devices don't report position.
+- `events()` reads all channels once more shortly after the last pushed change (`resync_after_change`, default 1.5 s), because some zApps now and then leave out the frame of a change. Values that were read rather than pushed (also right after connecting) have `ChannelUpdate.pushed == False`.
 - Pass your own `aiohttp.ClientSession` with `ZeptrionDevice(host, session=...)` to share connections.
 - At most 2 HTTP requests run at a time per device, because the device is a small embedded web server. GET requests are retried; commands (POST) never are.
 

@@ -172,6 +172,7 @@ Programming sequence [PDF]: `POST prgm` `{"on":true,"ntm":<s>}` (the Smartbutton
 - Lights: 0 / 100. Dimmers [OBS]: 100 at any lit level (see 4.3); no frames while a dimmer is being dimmed.
 - **Covers: 100 = motor started, 0 = motor stopped.** This happens when a command arrives, when a wall key is pressed, and when the motor stops by itself at its end position.
 - The direction is **not** included. It has to come from the command sent or from the key that was pressed (section 6).
+- [OBS] On the 3340-4-B a change now and then arrives without its `eid1` frame. Reading `chscan` once shortly after the last pushed change (about 1.5 s) finds it.
 
 ### 5.2 `eid2`: key state
 ```json

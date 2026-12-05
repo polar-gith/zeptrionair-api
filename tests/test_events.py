@@ -215,3 +215,76 @@ async def test_recorded_frames_are_decoded() -> None:
     assert stream._decode('{"eid1": {"ch": "x", "val": 1}}') == []
     assert stream._decode('{"eid1": {"ch": 1, "val": -1}}') == [ChannelUpdate(1, None)]
     assert stream._decode('{"other": 1}') == []
+
+
+def test_pushed_is_not_compared() -> None:
+    assert ChannelUpdate(1, 100).pushed
+    assert ChannelUpdate(1, 100, pushed=False) == ChannelUpdate(1, 100)
+    assert ChannelUpdate(1, 100, pushed=False) != ChannelUpdate(1, 0)
+
+
+async def test_resync_reports_change_without_frame(
+    client: ZeptrionDevice, fake: FakeZeptrionDevice
+) -> None:
+    stream = client.events(resync_after_change=0.05)
+    try:
+        await take(stream, 3)
+        await fake.set_value(1, 100)
+        assert await next_matching(stream, ChannelUpdate) == ChannelUpdate(1, 100)
+        fake.skip_change_frames = 1
+        await fake.set_value(2, 100)  # no frame; found by the resync after the last change
+        assert await next_matching(stream, ChannelUpdate) == ChannelUpdate(2, 100)
+    finally:
+        await stream.aclose()  # type: ignore[attr-defined]
+
+
+async def test_resync_does_not_repeat_reported_values(
+    client: ZeptrionDevice, fake: FakeZeptrionDevice
+) -> None:
+    stream = client.events(resync_after_change=0.05)
+    try:
+        await take(stream, 3)
+        await fake.set_value(1, 100)
+        assert await next_matching(stream, ChannelUpdate) == ChannelUpdate(1, 100)
+        await asyncio.sleep(0.2)  # the resync has run
+        assert any(r[1] == "/zrap/chscan" for r in fake.requests[-3:])
+        with pytest.raises(TimeoutError):
+            await next_matching(stream, ChannelUpdate, timeout=0.2)
+    finally:
+        await stream.aclose()  # type: ignore[attr-defined]
+
+
+async def test_resync_can_be_turned_off(client: ZeptrionDevice, fake: FakeZeptrionDevice) -> None:
+    stream = client.events(resync_after_change=None)
+    try:
+        await take(stream, 3)
+        scans = [r[1] for r in fake.requests].count("/zrap/chscan")
+        await fake.set_value(1, 100)
+        assert await next_matching(stream, ChannelUpdate) == ChannelUpdate(1, 100)
+        fake.skip_change_frames = 1
+        await fake.set_value(2, 100)
+        with pytest.raises(TimeoutError):
+            await next_matching(stream, ChannelUpdate, timeout=0.3)
+        assert [r[1] for r in fake.requests].count("/zrap/chscan") == scans
+    finally:
+        await stream.aclose()  # type: ignore[attr-defined]
+
+
+async def test_read_values_are_marked_not_pushed(
+    client: ZeptrionDevice, fake: FakeZeptrionDevice
+) -> None:
+    stream = client.events(resync_after_change=0.05)
+    try:
+        events = await take(stream, 3)
+        assert [e.pushed for e in events if isinstance(e, ChannelUpdate)] == [False, False]
+        await fake.set_value(1, 100)
+        pushed = await next_matching(stream, ChannelUpdate)
+        assert pushed == ChannelUpdate(1, 100)
+        assert pushed.pushed  # type: ignore[union-attr]
+        fake.skip_change_frames = 1
+        await fake.set_value(2, 100)
+        read = await next_matching(stream, ChannelUpdate)
+        assert read == ChannelUpdate(2, 100)
+        assert not read.pushed  # type: ignore[union-attr]
+    finally:
+        await stream.aclose()  # type: ignore[attr-defined]

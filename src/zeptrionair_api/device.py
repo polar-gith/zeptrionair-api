@@ -421,6 +421,7 @@ class ZeptrionDevice:
         keys: Sequence[KeyFunction] | None = None,
         reconnect: bool = True,
         liveness_interval: float = 60.0,
+        resync_after_change: float | None = 1.5,
     ) -> AsyncIterator[Event]:
         """Stream events from the device until the iterator is closed.
 
@@ -434,6 +435,7 @@ class ZeptrionDevice:
             keys=keys,
             reconnect=reconnect,
             liveness_interval=liveness_interval,
+            resync_after_change=resync_after_change,
         ).__aiter__()
 
 

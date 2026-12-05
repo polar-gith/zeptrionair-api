@@ -145,6 +145,7 @@ class FakeZeptrionDevice:
         self.delay: float = 0.0
         self.malformed_xml: bool = False
         self.offline: bool = False
+        self.skip_change_frames: int = 0  # leave out the eid1 frame of the next changes
 
         self._clients: set[web.WebSocketResponse] = set()
         self._tasks: dict[int, asyncio.Task[None]] = {}
@@ -213,7 +214,10 @@ class FakeZeptrionDevice:
         if channel.value == value:
             return
         channel.value = value
-        await self._broadcast({"eid1": {"ch": number, "val": value}})
+        if self.skip_change_frames:
+            self.skip_change_frames -= 1
+        else:
+            await self._broadcast({"eid1": {"ch": number, "val": value}})
         async with self._changed:
             self._changed.notify_all()
 
