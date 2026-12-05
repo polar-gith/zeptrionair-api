@@ -133,6 +133,10 @@ class ZeptrionDevice:
         retried, because commands such as ``toggle`` are not idempotent. A 302 answer to a POST
         is the device's normal success response. ``raw_json`` sends a prepared JSON string with
         minimal headers (the zApp limits some requests to 730 bytes including the header).
+
+        Every other request asks the device to close the connection afterwards, so no idle
+        connection is kept: the zApp drops idle connections without notice, and a command sent
+        over such a connection never arrives.
         """
         attempts = 1 + (_GET_RETRIES if method == "GET" else 0)
         for attempt in range(attempts):
@@ -172,7 +176,11 @@ class ZeptrionDevice:
                 "skip_auto_headers": ("User-Agent", "Accept", "Accept-Encoding"),
             }
         else:
-            extra = {"data": dict(data) if data is not None else None, "json": json_body}
+            extra = {
+                "data": dict(data) if data is not None else None,
+                "json": json_body,
+                "headers": {"Connection": "close"},
+            }
         try:
             async with self.session.request(
                 method,

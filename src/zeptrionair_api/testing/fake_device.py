@@ -140,6 +140,8 @@ class FakeZeptrionDevice:
 
         #: Requests received: (method, path, body).
         self.requests: list[tuple[str, str, str]] = []
+        #: Headers of the requests received, in the same order as ``requests``.
+        self.request_headers: list[dict[str, str]] = []
         #: Fault injection.
         self.fail_next: list[int] = []  # HTTP status codes to return for the next requests
         self.delay: float = 0.0
@@ -531,6 +533,7 @@ class FakeZeptrionDevice:
         path = "/" + request.match_info["path"]
         body = await request.text() if request.can_read_body else ""
         self.requests.append((request.method, path, body))
+        self.request_headers.append(dict(request.headers))
         if self.offline:
             raise web.HTTPServiceUnavailable
         if self.delay:

@@ -4,6 +4,13 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+- Fake device: `request_headers`, the headers of each received request.
+
+### Changed
+- Every request except the minimal Smartbutton programme request (`raw_json`) asks for `Connection: close`: the zApp drops idle connections without notice, and a command sent over such a connection was lost.
+- `docs/protocol.md`: idle connections are dropped by the device.
+
 ## [0.2.1]
 
 ### Added

@@ -295,3 +295,15 @@ async def test_session_handling(fake: FakeZeptrionDevice) -> None:
 
     with pytest.raises(ValueError, match="host"):
         ZeptrionDevice("  ")
+
+
+async def test_every_request_closes_its_connection(
+    client: ZeptrionDevice, fake: FakeZeptrionDevice
+) -> None:
+    await client.identify()
+    await client.turn_on(1)
+    await client.send_many({1: "off", 2: "on"})
+    await client.states()
+    assert len(fake.request_headers) == len(fake.requests) >= 4
+    assert {r[0] for r in fake.requests} == {"GET", "POST"}
+    assert all(h.get("Connection", "").lower() == "close" for h in fake.request_headers)

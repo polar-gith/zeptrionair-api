@@ -195,3 +195,24 @@ async def test_fake_leds() -> None:
         leds = await client.leds()
         assert leds is not None
         assert leds[2].background == "#ff0000"
+
+
+async def test_programme_request_keeps_minimal_headers() -> None:
+    async with (
+        FakeZeptrionDevice(time_scale=0.05) as fake,
+        ZeptrionDevice(fake.host) as client,
+    ):
+
+        async def press_soon() -> None:
+            await wait_for(lambda: fake.programming["on"])
+            await fake.press_key(3)
+
+        presser = asyncio.create_task(press_soon())
+        assert await client.program_smartbutton([channel_request("192.168.1.50", 1, "on")], wait=30)
+        await presser
+        headers = dict(zip((r[1] for r in fake.requests), fake.request_headers, strict=True))
+        prgs = headers["/zapi/smartbt/prgs"]
+        # The programme request counts against the 730-byte limit: no extra headers.
+        assert "Connection" not in prgs
+        assert "User-Agent" not in prgs
+        assert headers["/zapi/smartbt/prgm"]["Connection"].lower() == "close"

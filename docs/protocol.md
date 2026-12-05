@@ -29,6 +29,7 @@ The WebSocket endpoint and its message format are **not documented by Feller** a
 - **Reads:** `GET`, response `text/xml`. [OBS] The whole document is on a single line, with an XML declaration of `encoding="US-ASCII"` or `"UTF-8"`. [PDF] Special characters are escaped as XML entities (`&amp;`, `&lt;`, …).
 - **Writes:** `POST` with an `application/x-www-form-urlencoded` body, percent-encoded UTF-8 (`name=K%C3%BCche`). [PDF] Success is **HTTP 302**; clients must not follow the redirect.
 - **Errors:** [PDF] HTTP status ≥ 400. [OBS] An unknown path returns 404 with a small HTML page.
+- [OBS] The device closes idle keep-alive connections without notice; a command sent over such a connection is lost (the client sees the server disconnect, the command never runs). Ask for `Connection: close` on every request so that no idle connection is reused.
 - [OBS] Responses take about 30–330 ms. The device is a small embedded server, so keep concurrent requests low (≤ 2 per device recommended).
 - [PDF] The examples in the PDF contain malformed XML (`</hnotify>`, `<chdes>` used as a closing tag). [OBS] Real responses were well-formed, but parsers should still be lenient.
 
