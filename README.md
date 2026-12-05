@@ -59,6 +59,7 @@ asyncio.run(main())
 Notes:
 - For covers, a channel value of **100 means the motor is running and 0 means it stopped**. The devices don't report position.
 - Pass your own `aiohttp.ClientSession` with `ZeptrionDevice(host, session=...)` to share connections.
+- `ZeptrionDevice(host, fallback_hosts=[...])` takes further addresses of the same device, e.g. its IP address and its mDNS name. If the address in use cannot be connected to, requests (commands too, since nothing was sent) and the event stream switch to the next one. `hosts` lists them, `drop_host()` stops using the current one.
 - At most 2 HTTP requests run at a time per device, because the device is a small embedded web server. GET requests are retried; commands (POST) never are.
 
 ## CLI

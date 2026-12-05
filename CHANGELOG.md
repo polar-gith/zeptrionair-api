@@ -4,6 +4,9 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+- `ZeptrionDevice(fallback_hosts=...)`: further addresses of the same device, e.g. its IP address first and its mDNS name second. If the address in use cannot be connected to, a request goes to the next one right away (nothing was sent, so this is safe for every command); the event stream's WebSocket switches on its next attempt. New: `hosts`, `use_other_host()` and `drop_host()` (stop using an address that now reaches another device).
+
 ## [0.2.1]
 
 ### Added

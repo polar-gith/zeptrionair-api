@@ -130,6 +130,7 @@ class EventStream:
                 raise _WebSocketUnsupportedError from err
             raise _DisconnectedError("WebSocket handshake failed") from err
         except (aiohttp.ClientError, TimeoutError) as err:
+            device.use_other_host(device.host)
             raise _DisconnectedError("cannot connect WebSocket") from err
 
         try:

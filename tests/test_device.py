@@ -295,3 +295,71 @@ async def test_session_handling(fake: FakeZeptrionDevice) -> None:
 
     with pytest.raises(ValueError, match="host"):
         ZeptrionDevice("  ")
+
+
+# ---------------------------------------------------------------- addresses
+
+
+def test_hosts_are_normalised_and_deduplicated() -> None:
+    client = ZeptrionDevice(
+        "http://192.168.1.50/", fallback_hosts=["192.168.1.50", " ", " zapp-12345678.local/ "]
+    )
+    assert client.hosts == ("192.168.1.50", "zapp-12345678.local")
+    assert client.host == "192.168.1.50"
+    assert ZeptrionDevice("192.168.1.50").hosts == ("192.168.1.50",)
+    with pytest.raises(ValueError, match="host"):
+        ZeptrionDevice(" ", fallback_hosts=["zapp-12345678.local"])
+
+
+async def test_fallback_host_when_first_is_unreachable(fake: FakeZeptrionDevice) -> None:
+    dead = f"127.0.0.1:{_free_port()}"
+    async with ZeptrionDevice(dead, fallback_hosts=[fake.host]) as client:
+        assert client.hosts == (dead, fake.host)
+        assert (await client.identify()).serial == "99990001"
+        assert client.host == fake.host
+        assert client.hosts == (fake.host, dead)
+        assert client.base_url == f"http://{fake.host}"
+
+        # A command that could not be sent at all may go to the other address too.
+        assert client.use_other_host()
+        assert client.host == dead
+        await client.turn_on(1)
+        assert client.host == fake.host
+        assert [r[0] for r in fake.requests].count("POST") == 1
+        assert fake.channels[0].value == 100
+
+
+async def test_all_hosts_unreachable() -> None:
+    first, second = f"127.0.0.1:{_free_port()}", f"127.0.0.1:{_free_port()}"
+    async with ZeptrionDevice(first, fallback_hosts=[second]) as client:
+        with pytest.raises(ZeptrionConnectionError):
+            await client.turn_on(1)
+        with pytest.raises(ZeptrionConnectionError):
+            await client.identify()
+        assert set(client.hosts) == {first, second}
+
+
+async def test_post_that_reached_the_device_is_not_sent_elsewhere(
+    fake: FakeZeptrionDevice,
+) -> None:
+    async with ZeptrionDevice(fake.host, fallback_hosts=["zapp-12345678.local"]) as client:
+        fake.fail_next = [500]
+        with pytest.raises(ZeptrionResponseError):
+            await client.toggle(1)
+        assert client.host == fake.host
+        assert len([r for r in fake.requests if r[0] == "POST"]) == 1
+
+
+def test_use_other_host_only_from_the_failed_one() -> None:
+    client = ZeptrionDevice("192.168.1.50", fallback_hosts=["zapp-12345678.local"])
+    assert not client.use_other_host("zapp-12345678.local")
+    assert client.host == "192.168.1.50"
+    assert client.use_other_host("192.168.1.50")
+    assert client.host == "zapp-12345678.local"
+    assert client.use_other_host()
+    assert client.host == "192.168.1.50"
+    assert client.drop_host()
+    assert client.hosts == ("zapp-12345678.local",)
+    assert not client.drop_host()
+    assert not client.use_other_host()
+    assert client.hosts == ("zapp-12345678.local",)

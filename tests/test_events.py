@@ -215,3 +215,23 @@ async def test_recorded_frames_are_decoded() -> None:
     assert stream._decode('{"eid1": {"ch": "x", "val": 1}}') == []
     assert stream._decode('{"eid1": {"ch": 1, "val": -1}}') == [ChannelUpdate(1, None)]
     assert stream._decode('{"other": 1}') == []
+
+
+async def test_websocket_switches_to_fallback_host(fake: FakeZeptrionDevice) -> None:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        dead = f"127.0.0.1:{sock.getsockname()[1]}"
+    async with ZeptrionDevice(dead, fallback_hosts=[fake.host]) as client:
+        stream = client.events(keys=())
+        try:
+            # Windows takes ~2 s to refuse a connection to a closed localhost port.
+            assert await take(stream, 3, timeout=15) == [
+                ConnectionEvent(True, "websocket"),
+                ChannelUpdate(1, 0),
+                ChannelUpdate(2, 0),
+            ]
+            assert client.host == fake.host
+            await fake.set_value(1, 100)
+            assert await next_matching(stream, ChannelUpdate) == ChannelUpdate(1, 100)
+        finally:
+            await stream.aclose()  # type: ignore[attr-defined]
