@@ -244,3 +244,23 @@ async def test_liveness_check_accepts_rssi_http_500(
         assert await next_matching(stream, ChannelUpdate) == ChannelUpdate(1, 100)
     finally:
         await stream.aclose()  # type: ignore[attr-defined]
+
+
+async def test_read_values_are_marked_not_pushed(
+    client: ZeptrionDevice, fake: FakeZeptrionDevice
+) -> None:
+    stream = client.events(resync_after_change=0.05)
+    try:
+        events = await take(stream, 3)
+        assert [e.pushed for e in events if isinstance(e, ChannelUpdate)] == [False, False]
+        await fake.set_value(1, 100)
+        pushed = await next_matching(stream, ChannelUpdate)
+        assert pushed == ChannelUpdate(1, 100)
+        assert pushed.pushed  # type: ignore[union-attr]
+        fake.skip_change_frames = 1
+        await fake.set_value(2, 100)
+        read = await next_matching(stream, ChannelUpdate)
+        assert read == ChannelUpdate(2, 100)
+        assert not read.pushed  # type: ignore[union-attr]
+    finally:
+        await stream.aclose()  # type: ignore[attr-defined]

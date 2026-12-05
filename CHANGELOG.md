@@ -9,6 +9,8 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - Event stream: all channels are read once more shortly after a pushed change (`resync_after_change`, default 1.5 s, `None` to turn off), and values that no frame reported are emitted.
 - `const.REPEATABLE_COMMANDS`; a command in it is sent once more if the connection dropped before any answer.
 - Debug log of every key frame (`eid2`).
+- `ChannelUpdate.pushed`: `False` for values read with `chscan` (after connecting, resync), not part of comparisons.
+- Event stream: `backoff_min`, `backoff_max`.
 - Fake device: `drop_next`, `skip_change_frames`, `request_headers`.
 
 ### Changed

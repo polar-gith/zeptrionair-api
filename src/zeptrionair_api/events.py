@@ -46,7 +46,7 @@ class EventStream:
       consumers can resynchronise.
     - When the connection is lost, ``ConnectionEvent(connected=False)`` is emitted. With
       ``reconnect=True`` (default), it reconnects with exponential backoff (1 s to 60 s, with
-      jitter); otherwise the iterator ends.
+      jitter, or ``backoff_min`` to ``backoff_max``); otherwise the iterator ends.
     - The device sends nothing while idle, so if no frame arrives for ``liveness_interval``
       seconds, a cheap HTTP request checks that the device is still there.
     - Shortly after a pushed change (``resync_after_change`` seconds, ``None`` to turn it off),
@@ -64,6 +64,8 @@ class EventStream:
         reconnect: bool = True,
         liveness_interval: float = 60.0,
         resync_after_change: float | None = RESYNC_AFTER_CHANGE,
+        backoff_min: float | None = None,
+        backoff_max: float | None = None,
     ) -> None:
         self._device = device
         self._mode = transport
@@ -71,6 +73,8 @@ class EventStream:
         self._reconnect = reconnect
         self._liveness = liveness_interval
         self._resync_delay = resync_after_change
+        self._backoff_min = backoff_min
+        self._backoff_max = backoff_max
         self._tracker = parsing.KeyStateTracker(keys or ())
         self._states: dict[int, int | None] = {}
 
@@ -78,7 +82,9 @@ class EventStream:
         return self._run()
 
     async def _run(self) -> AsyncGenerator[Event]:
-        backoff = BACKOFF_MIN
+        backoff_min = BACKOFF_MIN if self._backoff_min is None else self._backoff_min
+        backoff_max = BACKOFF_MAX if self._backoff_max is None else self._backoff_max
+        backoff = backoff_min
         use_websocket = self._mode != "chnotify"
         keys_loaded = self._keys is not None
         while True:
@@ -92,7 +98,7 @@ class EventStream:
                     async for event in stream:
                         if isinstance(event, ConnectionEvent):
                             connected = True
-                            backoff = BACKOFF_MIN
+                            backoff = backoff_min
                         yield event
             except _WebSocketUnsupportedError:
                 if self._mode == "websocket":
@@ -111,7 +117,7 @@ class EventStream:
             if not self._reconnect:
                 return
             await asyncio.sleep(backoff * random.uniform(0.8, 1.2))
-            backoff = min(BACKOFF_MAX, backoff * 2)
+            backoff = min(backoff_max, backoff * 2)
 
     async def _load_keys(self) -> bool:
         try:
@@ -128,7 +134,9 @@ class EventStream:
         except ZeptrionError as err:
             raise _DisconnectedError("cannot read channel states") from err
         self._states = dict(states)
-        return [ChannelUpdate(channel, value) for channel, value in sorted(states.items())]
+        return [
+            ChannelUpdate(channel, value, pushed=False) for channel, value in sorted(states.items())
+        ]
 
     async def _websocket(self) -> AsyncGenerator[Event]:
         device = self._device
@@ -210,7 +218,7 @@ class EventStream:
                     "%s: ch%s is %s, but no frame reported it", self._device.host, channel, value
                 )
                 self._states[channel] = value
-                updates.append(ChannelUpdate(channel, value))
+                updates.append(ChannelUpdate(channel, value, pushed=False))
         return updates
 
     def _decode(self, frame: str) -> list[Event]:

@@ -494,6 +494,8 @@ class ZeptrionDevice:
         reconnect: bool = True,
         liveness_interval: float = 60.0,
         resync_after_change: float | None = 1.5,
+        backoff_min: float | None = None,
+        backoff_max: float | None = None,
     ) -> AsyncIterator[Event]:
         """Stream events from the device until the iterator is closed.
 
@@ -508,6 +510,8 @@ class ZeptrionDevice:
             reconnect=reconnect,
             liveness_interval=liveness_interval,
             resync_after_change=resync_after_change,
+            backoff_min=backoff_min,
+            backoff_max=backoff_max,
         ).__aiter__()
 
 
