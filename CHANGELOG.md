@@ -7,6 +7,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 ### Added
 - Event stream: on the WebSocket, all channels are read once more shortly after the last pushed change (`resync_after_change`, default 1.5 s, `None` to turn off), and values that no frame reported are emitted.
 - `ChannelUpdate.pushed`: `False` for values read with `chscan` (after connecting, resync), not part of comparisons.
+- Event stream: a WebSocket that stays open but stops sending frames is detected and reconnected. All channels are read shortly after a command sent through the same `ZeptrionDevice` (`check_after_command`, default 2 s, `None` to turn off) and, on the WebSocket, while idle (every `liveness_interval`, instead of the `/zrap/rssi` request); a value that changed without a frame is emitted. After a command the WebSocket is reconnected right away; a difference found while idle is read again 3 s later first, so the end frame of a run that is just finishing is not mistaken for silence. `ZeptrionDevice.add_command_listener()` / `remove_command_listener()`.
 - Fake device: `skip_change_frames`, leaves out the `eid1` frame of the next changes.
 
 ### Changed

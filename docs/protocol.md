@@ -162,7 +162,7 @@ Programming sequence [PDF]: `POST prgm` `{"on":true,"ntm":<s>}` (the Smartbutton
 - No sub-protocol and no authentication. The server sends JSON text frames; no client messages are needed.
 - Several clients can be connected at the same time, and each receives every frame. Two parallel connections were tested.
 - No frames were seen while idle for 150 s, so a client can't use silence to detect a dead connection.
-- **The device does not answer WebSocket pings.** A client heartbeat (e.g. aiohttp `heartbeat=`) makes the client close the connection after the first unanswered ping. Check liveness with a cheap HTTP request instead (`/zrap/rssi`).
+- **The device does not answer WebSocket pings.** A client heartbeat (e.g. aiohttp `heartbeat=`) makes the client close the connection after the first unanswered ping. Check liveness with a cheap HTTP request instead (`/zrap/rssi`). A WebSocket can also stay open while the device stops sending frames; reading all channels after a command and while idle reveals it (a value changed, no frame arrived).
 - Latency observed: a `chctrl` POST takes about 30 ms, and the matching `eid1` arrives 30–50 ms after the POST returns. The same change via `chnotify` arrives after about 140 ms.
 
 ### 5.1 `eid1`: channel value changed
