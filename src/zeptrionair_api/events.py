@@ -30,6 +30,12 @@ BACKOFF_MAX = 60.0
 CHNOTIFY_TIMEOUT = 45.0  # the device answers after at most 30 s
 # After a pushed change, all channels are read once more this many seconds later.
 RESYNC_AFTER_CHANGE = 1.5
+# After a command sent with this device, all channels are read this many seconds later.
+CHECK_AFTER_COMMAND = 2.0
+# The WebSocket loop wakes up at least this often to run its timers.
+_TICK = 1.0
+# A difference found while idle is checked again this many seconds later.
+_IDLE_RECHECK = 3.0
 
 
 class _DisconnectedError(Exception):
@@ -48,9 +54,15 @@ class EventStream:
       ``reconnect=True`` (default), it reconnects with exponential backoff (1 s to 60 s, with
       jitter, or ``backoff_min`` to ``backoff_max``); otherwise the iterator ends.
     - The device sends nothing while idle, so if no frame arrives for ``liveness_interval``
-      seconds, a cheap HTTP request checks that the device is still there.
+      seconds, all channels are read: this shows that the device is still there, and a value
+      that changed without a frame (a WebSocket that stays open but went silent) is emitted
+      and the WebSocket reconnected.
     - Shortly after a pushed change (``resync_after_change`` seconds, ``None`` to turn it off),
       all channels are read once more and values that no frame reported are emitted.
+    - After a command sent through the same :class:`ZeptrionDevice` (``check_after_command``
+      seconds, ``None`` to turn it off), all channels are read as well. A zApp's WebSocket can
+      stay open but stop sending frames; if a value changed and no frame arrived since the
+      command, the corrected values are emitted and the WebSocket is reconnected.
     - Key events are decoded with ``keys`` (from :meth:`ZeptrionDevice.smartfront`); if not
       given, the Smartfront is read once when the stream starts.
     """
@@ -64,6 +76,7 @@ class EventStream:
         reconnect: bool = True,
         liveness_interval: float = 60.0,
         resync_after_change: float | None = RESYNC_AFTER_CHANGE,
+        check_after_command: float | None = CHECK_AFTER_COMMAND,
         backoff_min: float | None = None,
         backoff_max: float | None = None,
     ) -> None:
@@ -73,6 +86,10 @@ class EventStream:
         self._reconnect = reconnect
         self._liveness = liveness_interval
         self._resync_delay = resync_after_change
+        self._check_delay = check_after_command
+        self._check_at: float | None = None
+        self._check_frames = 0
+        self._frames = 0
         self._backoff_min = backoff_min
         self._backoff_max = backoff_max
         self._tracker = parsing.KeyStateTracker(keys or ())
@@ -152,6 +169,10 @@ class EventStream:
             device.use_other_host(device.host)
             raise _DisconnectedError("cannot connect WebSocket") from err
 
+        # Listen for commands from the start, so one sent while the caller is still
+        # handling the first events is checked too.
+        self._check_at = None
+        device.add_command_listener(self._command_sent)
         try:
             self._tracker.reset()
             yield ConnectionEvent(True, "websocket")
@@ -159,22 +180,47 @@ class EventStream:
                 yield update
             loop = asyncio.get_running_loop()
             resync_at: float | None = None
+            idle_since = loop.time()
             while True:
-                wait = self._liveness
+                now = loop.time()
+                due = [idle_since + self._liveness]
                 if resync_at is not None:
-                    # aiohttp reads timeout=0 as "no timeout", so never pass 0
-                    wait = max(0.01, min(wait, resync_at - loop.time()))
+                    due.append(resync_at)
+                if self._check_at is not None:
+                    due.append(self._check_at)
+                # aiohttp reads timeout=0 as "no timeout", so never pass 0
+                wait = max(0.01, min(min(due) - now, _TICK))
                 try:
                     message = await ws.receive(timeout=wait)
                 except TimeoutError:
-                    if resync_at is not None and loop.time() >= resync_at:
+                    now = loop.time()
+                    if self._check_at is not None and now >= self._check_at:
+                        self._check_at = None
+                        frames_before = self._check_frames
+                        updates = await self._resync()
+                        for update in updates:
+                            yield update
+                        if updates and self._frames == frames_before:
+                            raise _DisconnectedError(
+                                "no frame reported a change after a command"
+                            ) from None
+                    if resync_at is not None and now >= resync_at:
                         resync_at = None
                         for update in await self._resync():
                             yield update
-                    else:
-                        await self._check_alive()
+                    if now >= idle_since + self._liveness:
+                        # Read all channels: shows the device is there and catches changes
+                        # that a silent WebSocket did not report.
+                        if await self._changed_while_idle() and self._check_at is None:
+                            # A run may just be ending, with its frame on the way: look again
+                            # shortly, as after a command, before calling the stream silent.
+                            self._check_at = loop.time() + _IDLE_RECHECK
+                            self._check_frames = self._frames
+                        idle_since = loop.time()
                     continue
+                idle_since = loop.time()
                 if message.type == aiohttp.WSMsgType.TEXT:
+                    self._frames += 1
                     for event in self._decode(message.data):
                         if isinstance(event, ChannelUpdate) and self._resync_delay is not None:
                             resync_at = loop.time() + self._resync_delay
@@ -187,7 +233,14 @@ class EventStream:
                 ):
                     raise _DisconnectedError(f"WebSocket closed ({message.type.name})")
         finally:
+            device.remove_command_listener(self._command_sent)
             await ws.close()
+
+    def _command_sent(self) -> None:
+        if self._check_delay is None:
+            return
+        self._check_at = asyncio.get_running_loop().time() + self._check_delay
+        self._check_frames = self._frames
 
     async def _check_alive(self) -> None:
         try:
@@ -201,6 +254,17 @@ class EventStream:
             return
         except ZeptrionError as err:
             raise _DisconnectedError("device stopped answering") from err
+
+    async def _changed_while_idle(self) -> bool:
+        """Read all channels; True if a value differs from what the frames reported."""
+        try:
+            states = await self._device.states()
+        except ZeptrionError as err:
+            raise _DisconnectedError("device stopped answering") from err
+        return any(
+            value is not None and self._states.get(channel) != value
+            for channel, value in states.items()
+        )
 
     async def _resync(self) -> list[ChannelUpdate]:
         """Read all channels again after a change; report values no frame reported.

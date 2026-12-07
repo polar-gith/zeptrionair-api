@@ -12,11 +12,12 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - `ChannelUpdate.pushed`: `False` for values read with `chscan` (after connecting, resync), not part of comparisons.
 - Event stream: `backoff_min`, `backoff_max`.
 - Smartbutton programming also under `/zapi/smartfront/prgm|prgn|prgs` (the API document names both paths); the first one that answers is used.
+- Event stream: a WebSocket that stays open but stops sending frames is detected and reconnected. All channels are read shortly after a command sent through the same `ZeptrionDevice` (`check_after_command`, default 2 s, `None` to turn off) and while idle (every `liveness_interval`); a value that changed without a frame is emitted. After a command the WebSocket is reconnected right away; a difference found while idle is read again 3 s later first, so the end frame of a run that is just finishing is not mistaken for silence. `ZeptrionDevice.add_command_listener()` / `remove_command_listener()`.
 - Fake device: `drop_next`, `skip_change_frames`, `request_headers`.
 
 ### Changed
 - Every request asks for `Connection: close`: the zApp drops idle connections without notice, and a command over such a connection was lost.
-- The liveness check counts an HTTP 500 from `/zrap/rssi` as alive (some zApps answer 500 there while working normally).
+- The liveness check counts an HTTP 500 from `/zrap/rssi` as alive (some zApps answer 500 there while working normally). On the WebSocket, the idle check now reads all channels instead (see above); `/zrap/rssi` remains the check for the `chnotify` fallback.
 - `docs/protocol.md`: idle connections, repeatable commands, scene recall while moving, missing `eid1`/`eid2`, double presses, key reports while programming.
 
 ## [0.2.1]
